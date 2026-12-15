@@ -43,6 +43,35 @@ def test_button_recognition(text, expected):
     assert command_kind(text) == expected
 
 
+def test_startup_recovers_gateway_and_poll_without_logging_secrets(caplog):
+    from main import main
+
+    poll = Mock()
+    event = SimpleNamespace(type=VkBotEventType.MESSAGE_NEW,
+                            message={"peer_id": 2000000123, "from_id": 42, "text": "!меню"})
+    poll.check.side_effect = [requests.Timeout("private-key"), [], [event], KeyboardInterrupt]
+    with patch("main.Config.from_env"), patch("main.SheetsClient") as client, \
+            patch("vk_bot.vk_api.VkApi") as vk, patch("vk_bot.VkBotLongPoll", return_value=poll), \
+            patch("vk_bot.time.sleep") as sleep, patch("vk_bot.time.monotonic", side_effect=range(0, 500, 31)):
+        client.return_value.get_settings.side_effect = [
+            GatewayError("private-key"), GatewayError("private-key"), {"target_peer_id": "2000000123"}
+        ]
+        main()
+        sleep.assert_any_call(2)
+        vk.return_value.get_api.return_value.messages.send.assert_called_once()
+        assert "private-key" not in caplog.text
+
+
+@pytest.mark.parametrize("button", [QUOTE, JOKE])
+def test_collection_recovers_after_timeout(button):
+    sheets = Mock(spec=SheetsClient)
+    read = sheets.get_quotes if button == QUOTE else sheets.get_jokes
+    read.side_effect = [GatewayError("timeout"), [{"текст": "Готово"}]]
+    logic = make_logic(sheets)
+    assert "Попробуйте позже" in logic.handle(2000000123, 42, button)[0].text
+    assert logic.handle(2000000123, 42, button)[0].text == "Готово"
+
+
 @pytest.mark.parametrize(
     "text",
     [

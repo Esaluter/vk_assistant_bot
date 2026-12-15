@@ -141,11 +141,14 @@ def main() -> None:
         except KeyboardInterrupt:
             LOGGER.info("Диагностика остановлена пользователем")
             return
-        except Exception:
-            LOGGER.exception("Ошибка Long Poll; переподключение через %s сек.", delay)
+        except Exception as exc:
+            LOGGER.error("Ошибка Long Poll (%s), повтор через %s сек.", type(exc).__name__, delay)
             time.sleep(delay)
             delay = min(delay * 2, 60)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        raise SystemExit(f"Ошибка диагностики ({type(exc).__name__})") from None

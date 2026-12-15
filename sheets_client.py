@@ -34,7 +34,10 @@ class SheetsClient:
         return body.get("data")
 
     def get_settings(self) -> dict[str, str]:
-        return dict(self._request("get_settings") or {})
+        settings = self._request("get_settings")
+        if not isinstance(settings, dict) or "target_peer_id" not in settings:
+            raise GatewayError("Нет настроек беседы")
+        return settings
 
     def get_events(self) -> list[dict[str, Any]]:
         return list(self._request("get_events") or [])

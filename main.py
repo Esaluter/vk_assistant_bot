@@ -1,4 +1,5 @@
 import logging
+import signal
 
 from config import Config
 from sheets_client import GatewayError, SheetsClient
@@ -15,20 +16,16 @@ def main() -> None:
     logging.info("Загружаю настройки бота через Google Apps Script")
     try:
         logic = build_logic(sheets)
-    except GatewayError as exc:
-        logging.error(
-            "Настройки Google Sheets недоступны: %s. "
-            "Long Poll будет запущен в безопасном режиме без ответов; "
-            "после восстановления шлюза перезапустите процесс.",
-            exc,
-        )
+    except GatewayError:
+        logging.error("Шлюз недоступен. Повтор загрузки настроек через 30 секунд.")
         logic = BotLogic(sheets=sheets, target_peer_id=None)
+        retry_settings = True
     else:
+        retry_settings = False
         logging.info(
-            "Настройки загружены: target_peer_id=%s, timezone=%s, bot_prefix=%r",
+            "Настройки загружены: target_peer_id=%s, timezone=%s",
             logic.target_peer_id,
             logic.timezone.key,
-            logic.prefix,
         )
     if logic.target_peer_id is None:
         logging.warning("target_peer_id не задан: включён безопасный режим диагностики без ответов")
@@ -37,9 +34,19 @@ def main() -> None:
         group_id=config.vk_group_id,
         api_version=config.vk_api_version,
         logic=logic,
-    ).run_forever()
+    ).run_forever(retry_settings=retry_settings)
+
+
+def stop_bot(signum, frame):
+    raise SystemExit(0)
 
 
 if __name__ == "__main__":
-    main()
+    signal.signal(signal.SIGTERM, stop_bot)
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except Exception as exc:
+        raise SystemExit(f"Ошибка запуска ({type(exc).__name__}). Проверьте переменные и настройки.") from None
     

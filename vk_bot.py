@@ -12,6 +12,7 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 import vk_api
+import requests
 from vk_api.bot_longpoll import VkBotEventType, VkBotLongPoll
 from vk_api.keyboard import VkKeyboard, VkKeyboardColor
 
@@ -309,11 +310,17 @@ def build_logic(sheets: SheetsClient) -> BotLogic:
     )
 
 
+class VkSession(requests.Session):
+    def request(self, method, url, **kwargs):
+        kwargs.setdefault("timeout", 20)
+        return super().request(method, url, **kwargs)
+
+
 class VkBotRunner:
     def __init__(self, token: str, group_id: int, api_version: str, logic: BotLogic) -> None:
         self.group_id = group_id
         self.logic = logic
-        self.session = vk_api.VkApi(token=token, api_version=api_version)
+        self.session = vk_api.VkApi(token=token, api_version=api_version, session=VkSession())
         self.api = self.session.get_api()
 
     def process_event(self, event: Any) -> None:
@@ -405,8 +412,9 @@ class VkBotRunner:
                 message_id,
             )
 
-    def run_forever(self) -> None:
+    def run_forever(self, retry_settings: bool = False) -> None:
         delay = 2
+        retry_at = time.monotonic() + 30
         while True:
             try:
                 longpoll = VkBotLongPoll(self.session, self.group_id)
@@ -414,13 +422,30 @@ class VkBotRunner:
                     "Long Poll подключён для сообщества %s; ожидаю события message_new",
                     self.group_id,
                 )
-                for event in longpoll.listen():
-                    self.process_event(event)
-                delay = 2
+                while True:
+                    if retry_settings and time.monotonic() >= retry_at:
+                        try:
+                            self.logic = build_logic(self.logic.sheets)
+                        except GatewayError:
+                            retry_at = time.monotonic() + 30
+                            LOGGER.warning("Шлюз недоступен. Повтор через 30 секунд.")
+                        else:
+                            retry_settings = False
+                            LOGGER.info("Настройки загружены: target_peer_id=%s", self.logic.target_peer_id)
+                    started = time.monotonic()
+                    events = longpoll.check()
+                    delay = 2
+                    if not events and time.monotonic() - started < 1:
+                        time.sleep(1)
+                    for event in events:
+                        try:
+                            self.process_event(event)
+                        except Exception as exc:
+                            LOGGER.error("Ошибка обработки события (%s)", type(exc).__name__)
             except KeyboardInterrupt:
                 LOGGER.info("Бот остановлен пользователем")
                 return
-            except Exception:
-                LOGGER.exception("Ошибка Long Poll; повторное подключение через %s сек.", delay)
+            except Exception as exc:
+                LOGGER.error("Ошибка Long Poll (%s), повтор через %s сек.", type(exc).__name__, delay)
                 time.sleep(delay)
                 delay = min(delay * 2, 60)
