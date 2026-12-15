@@ -1,0 +1,7 @@
+# Only the Python runtime files belong in the build context.
+**
+!requirements.txt
+!main.py
+!config.py
+!vk_bot.py
+!sheets_client.py
